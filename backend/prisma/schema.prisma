@@ -1,0 +1,292 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  PARENT
+}
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+enum TuitionMode {
+  ONLINE
+  OFFLINE
+  BOTH
+}
+enum PricePeriod {
+  HOURLY
+  WEEKLY
+  MONTHLY
+}
+enum BookingStatus {
+  PENDING
+  UNDER_REVIEW
+  CONTACTED
+  CONFIRMED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+enum Board {
+  CBSE
+  ICSE
+  STATE_BOARD
+  OTHER
+}
+enum OtpPurpose {
+  REGISTER
+  PASSWORD_RESET
+}
+enum ApplicationStatus {
+  PENDING
+  REVIEWED
+  ACCEPTED
+  REJECTED
+}
+
+model User {
+  id String @id @default(cuid())
+  name String
+  email String? @unique
+  mobile String @unique
+  passwordHash String
+  role Role @default(PARENT)
+  status UserStatus @default(ACTIVE)
+  sessionVersion Int @default(0)
+  emailVerifiedAt DateTime?
+  mobileVerifiedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  students Student[]
+  enquiries Enquiry[]
+  notifications Notification[]
+  auditLogs AuditLog[] @relation("ActorAuditLogs")
+  favourites Favourite[]
+  reviews Review[]
+  emailVerificationTokens EmailVerificationToken[]
+  @@index([role, status, createdAt])
+}
+model Student {
+  id String @id @default(cuid())
+  parentId String
+  name String
+  classId String
+  city String
+  locality String
+  preferredMode TuitionMode @default(BOTH)
+  board Board @default(CBSE)
+  createdAt DateTime @default(now())
+  parent User @relation(fields:[parentId], references:[id], onDelete:Cascade)
+  schoolClass SchoolClass @relation(fields:[classId], references:[id])
+  enquiries Enquiry[]
+  applications TutorApplication[]
+  @@index([parentId])
+}
+model Teacher {
+  id String @id @default(cuid())
+  name String
+  photoUrl String?
+  qualification String
+  experienceYears Int
+  bio String
+  city String
+  localities String[]
+  mode TuitionMode @default(BOTH)
+  verified Boolean @default(false)
+  active Boolean @default(true)
+  available Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  qualifications TeacherQualification[]
+  offerings TeacherOffering[]
+  prices TuitionPrice[]
+  enquiries Enquiry[]
+  favourites Favourite[]
+  reviews Review[]
+  @@index([active, available, city])
+}
+model TeacherQualification {
+  id String @id @default(cuid())
+  teacherId String
+  institution String
+  degree String
+  year Int?
+  teacher Teacher @relation(fields:[teacherId], references:[id], onDelete:Cascade)
+}
+model SchoolClass {
+  id String @id @default(cuid())
+  name String @unique
+  sortOrder Int @unique
+  students Student[]
+  offerings TeacherOffering[]
+  prices TuitionPrice[]
+  enquiries Enquiry[]
+  @@index([sortOrder])
+}
+model Subject {
+  id String @id @default(cuid())
+  name String @unique
+  active Boolean @default(true)
+  offerings TeacherOffering[]
+  prices TuitionPrice[]
+  enquiries Enquiry[]
+  @@index([active, name])
+}
+model TeacherOffering {
+  id String @id @default(cuid())
+  teacherId String
+  classId String
+  subjectId String
+  board Board @default(CBSE)
+  teacher Teacher @relation(fields:[teacherId], references:[id], onDelete:Cascade)
+  schoolClass SchoolClass @relation(fields:[classId], references:[id])
+  subject Subject @relation(fields:[subjectId], references:[id])
+  @@unique([teacherId, classId, subjectId, board])
+  @@index([classId, subjectId, board])
+}
+model TuitionPrice {
+  id String @id @default(cuid())
+  teacherId String
+  classId String
+  subjectId String
+  period PricePeriod
+  mode TuitionMode
+  amount Int
+  currency String @default("INR")
+  active Boolean @default(true)
+  teacher Teacher @relation(fields:[teacherId], references:[id], onDelete:Cascade)
+  schoolClass SchoolClass @relation(fields:[classId], references:[id])
+  subject Subject @relation(fields:[subjectId], references:[id])
+  @@unique([teacherId, classId, subjectId, period, mode])
+  @@index([classId, subjectId, period, amount, active])
+}
+model Enquiry {
+  id String @id @default(cuid())
+  parentId String
+  studentId String
+  teacherId String
+  classId String?
+  subjectId String?
+  mode TuitionMode?
+  pricePeriod PricePeriod?
+  quotedAmount Int?
+  message String?
+  status BookingStatus @default(PENDING)
+  adminNote String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  parent User @relation(fields:[parentId], references:[id])
+  student Student @relation(fields:[studentId], references:[id])
+  teacher Teacher @relation(fields:[teacherId], references:[id])
+  schoolClass SchoolClass? @relation(fields:[classId], references:[id])
+  subject Subject? @relation(fields:[subjectId], references:[id])
+  @@index([parentId, createdAt])
+  @@index([teacherId, status])
+  @@index([status, createdAt])
+}
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  title String
+  body String
+  readAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  @@index([userId, readAt, createdAt])
+}
+model Review {
+  id String @id @default(cuid())
+  parentId String
+  teacherId String
+  rating Int
+  comment String?
+  approved Boolean @default(false)
+  createdAt DateTime @default(now())
+  parent User @relation(fields:[parentId], references:[id], onDelete:Cascade)
+  teacher Teacher @relation(fields:[teacherId], references:[id], onDelete:Cascade)
+  @@unique([parentId, teacherId])
+  @@index([teacherId, approved])
+}
+model Favourite {
+  id String @id @default(cuid())
+  parentId String
+  teacherId String
+  createdAt DateTime @default(now())
+  parent User @relation(fields:[parentId], references:[id], onDelete:Cascade)
+  teacher Teacher @relation(fields:[teacherId], references:[id], onDelete:Cascade)
+  @@unique([parentId, teacherId])
+  @@index([parentId, createdAt])
+}
+model OtpChallenge {
+  id String @id @default(cuid())
+  mobile String
+  purpose OtpPurpose
+  codeHash String
+  expiresAt DateTime
+  attempts Int @default(0)
+  verifiedAt DateTime?
+  consumedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([mobile, purpose, createdAt])
+  @@index([expiresAt])
+}
+model AuditLog {
+  id String @id @default(cuid())
+  actorId String?
+  action String
+  entity String
+  entityId String?
+  metadata Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  actor User? @relation("ActorAuditLogs", fields:[actorId], references:[id], onDelete:SetNull)
+  @@index([actorId, createdAt])
+  @@index([entity, entityId, createdAt])
+}
+model EmailVerificationToken {
+  id String @id @default(cuid())
+  userId String
+  email String
+  tokenHash String @unique
+  attempts Int @default(0)
+  expiresAt DateTime
+  usedAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  @@index([userId, createdAt])
+  @@index([email, createdAt])
+  @@index([expiresAt])
+}
+model PasswordResetToken {
+  id String @id @default(cuid())
+  userId String
+  tokenHash String @unique
+  expiresAt DateTime
+  usedAt DateTime?
+  @@index([userId, expiresAt])
+}
+model TutorApplication {
+  id String @id @default(cuid())
+  studentId String
+  applicantName String
+  applicantMobile String
+  qualification String
+  experienceYears Int
+  subjectNote String
+  expectedFee Int?
+  message String
+  status ApplicationStatus @default(PENDING)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  student Student @relation(fields:[studentId], references:[id], onDelete:Cascade)
+  @@unique([studentId, applicantMobile])
+  @@index([studentId, createdAt])
+  @@index([status, createdAt])
+}

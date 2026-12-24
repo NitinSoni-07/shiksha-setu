@@ -1,0 +1,2 @@
+import {NextResponse} from 'next/server';import {db} from '@backend/lib/db';import {requireRole} from '@backend/lib/auth';import {jsonError} from '@backend/lib/http';
+export async function GET(){if(!await requireRole('SUPER_ADMIN'))return jsonError('Forbidden.',403);const items=await db.auditLog.findMany({include:{actor:{select:{name:true,role:true}}},orderBy:{createdAt:'desc'},take:300});return NextResponse.json({items});}
