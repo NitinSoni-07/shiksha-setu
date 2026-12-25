@@ -23,7 +23,12 @@ export async function GET(req: Request) {
     'cache:student-needs:' +
     new URLSearchParams([...u.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b))).toString();
   const cached = await cacheGet<unknown[]>(cacheKey);
-  if (cached) return NextResponse.json({ items: cached });
+  if (cached) {
+    return NextResponse.json(
+      { items: cached },
+      { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+    );
+  }
 
   const cityTerm = f.city?.trim();
   const localityTerm = f.locality?.trim();
@@ -74,5 +79,8 @@ export async function GET(req: Request) {
   }));
 
   await cacheSet(cacheKey, items, 15);
-  return NextResponse.json({ items });
+  return NextResponse.json(
+    { items },
+    { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+  );
 }

@@ -32,7 +32,12 @@ export async function GET(req: Request) {
     'cache:teacher-search:' +
     new URLSearchParams([...u.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b))).toString();
   const cached = await cacheGet<unknown[]>(cacheKey);
-  if (cached) return NextResponse.json({ items: cached });
+  if (cached) {
+    return NextResponse.json(
+      { items: cached },
+      { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+    );
+  }
 
   const localityTerm = f.locality?.trim();
   let localityTeacherIds: string[] | undefined;
@@ -124,6 +129,9 @@ export async function GET(req: Request) {
         })
       : teachers;
 
-  await cacheSet(cacheKey, sorted, 30);
-  return NextResponse.json({ items: sorted });
+  await cacheSet(cacheKey, sorted, 15);
+  return NextResponse.json(
+    { items: sorted },
+    { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+  );
 }

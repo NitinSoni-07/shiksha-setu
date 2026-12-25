@@ -190,6 +190,7 @@ function TeacherManager() {
   const [classes, C] = useState<Ref[]>([]);
   const [subjects, U] = useState<Ref[]>([]);
   const [editing, I] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [message, M] = useState('');
   const empty = {
     name: '',
@@ -212,6 +213,11 @@ function TeacherManager() {
   const [classId, CI] = useState('');
   const [subjectId, SI] = useState('');
   const [board, B] = useState('CBSE');
+
+  async function loadTeachers() {
+    const t = await fetch('/api/admin/teachers').then((r) => r.json());
+    S(t.items || []);
+  }
 
   async function load() {
     const [t, m] = await Promise.all([
@@ -275,38 +281,55 @@ function TeacherManager() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     M('Saving teacher…');
-    const body = {
-      ...f,
-      experienceYears: Number(f.experienceYears),
-      localities: f.localities
-        .split(',')
-        .map((x: string) => x.trim())
-        .filter(Boolean),
-      photoUrl: f.photoUrl || undefined,
-      qualifications: quals,
-      offerings,
-    };
-    const r = await fetch(editing ? `/api/admin/teachers/${editing}` : '/api/admin/teachers', {
-      method: editing ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    if (!r.ok) {
-      M(d.error || 'Could not save teacher.');
-      return;
+    try {
+      const body = {
+        ...f,
+        experienceYears: Number(f.experienceYears),
+        localities: f.localities
+          .split(',')
+          .map((x: string) => x.trim())
+          .filter(Boolean),
+        photoUrl: f.photoUrl || undefined,
+        qualifications: quals,
+        offerings,
+      };
+      const targetId = editing;
+      const r = await fetch(targetId ? `/api/admin/teachers/${targetId}` : '/api/admin/teachers', {
+        method: targetId ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        M(d.error || 'Could not save teacher.');
+        return;
+      }
+      if (d.item) {
+        S((prev) => (targetId ? prev.map((x) => (x.id === targetId ? d.item : x)) : [d.item, ...prev]));
+      } else {
+        await loadTeachers();
+      }
+      reset();
+      M(targetId ? 'Teacher updated.' : 'Teacher created.');
+    } catch {
+      M('Could not save teacher right now.');
+    } finally {
+      setSaving(false);
     }
-    M(editing ? 'Teacher updated.' : 'Teacher created.');
-    reset();
-    load();
   }
 
   async function deactivate(id: string) {
     if (!confirm('Deactivate this teacher profile?')) return;
     const r = await fetch(`/api/admin/teachers/${id}`, { method: 'DELETE' });
     M(r.ok ? 'Teacher deactivated.' : 'Could not deactivate teacher.');
-    load();
+    if (r.ok) {
+      S((prev) => prev.map((x) => (x.id === id ? { ...x, active: false, available: false } : x)));
+    } else {
+      loadTeachers();
+    }
   }
 
   function addQual() {
@@ -507,8 +530,8 @@ function TeacherManager() {
           ))}
         </div>
 
-        <button className="btn btn-primary w-full mt-6">
-          {editing ? 'Save teacher changes' : 'Create teacher profile'}
+        <button disabled={saving} className="btn btn-primary w-full mt-6">
+          {saving ? 'Saving…' : editing ? 'Save teacher changes' : 'Create teacher profile'}
         </button>
         {message && <p className="text-sm mt-3 muted">{message}</p>}
       </form>
@@ -545,7 +568,7 @@ function TeacherManager() {
                   Deactivate
                 </button>
               </div>
-              <PriceEditor teacherId={t.id} offerings={t.offerings} prices={t.prices} onSaved={load} />
+              <PriceEditor teacherId={t.id} offerings={t.offerings} prices={t.prices} onSaved={loadTeachers} />
             </div>
           ))}
         </div>
@@ -570,22 +593,29 @@ function PriceEditor({
   const [mode, M] = useState('BOTH');
   const [pair, Pair] = useState('');
   const [note, N] = useState('');
+  const [savingFee, setSavingFee] = useState(false);
   const choices = offerings || [];
 
   async function save() {
+    if (savingFee) return;
     const [classId, subjectId] = (pair || '').split('|');
     if (!classId || !subjectId) {
       N('Add a class and subject to this teacher first.');
       return;
     }
-    const r = await fetch('/api/admin/pricing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ teacherId, classId, subjectId, period, mode, amount: Number(amount) }),
-    });
-    const d = await r.json();
-    N(r.ok ? 'Fee saved.' : d.error || 'Could not save fee.');
-    if (r.ok) onSaved();
+    setSavingFee(true);
+    try {
+      const r = await fetch('/api/admin/pricing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teacherId, classId, subjectId, period, mode, amount: Number(amount) }),
+      });
+      const d = await r.json();
+      N(r.ok ? 'Fee saved.' : d.error || 'Could not save fee.');
+      if (r.ok) onSaved();
+    } finally {
+      setSavingFee(false);
+    }
   }
 
   return (
@@ -616,8 +646,8 @@ function PriceEditor({
         value={amount}
         onChange={(e) => A(e.target.value)}
       />
-      <button type="button" onClick={save} className="btn btn-light py-2 text-xs">
-        Save fee
+      <button type="button" disabled={savingFee} onClick={save} className="btn btn-light py-2 text-xs">
+        {savingFee ? 'Saving…' : 'Save fee'}
       </button>
       {note && <p className="text-xs text-emerald-700 col-span-2">{note}</p>}
       {(prices || [])
@@ -843,20 +873,57 @@ function UserManager() {
           Export parent CSV
         </a>
       </div>
-      <div className="flex gap-2 mt-4">
-        <input className="field" placeholder="Search name or mobile" value={q} onChange={(e) => Q(e.target.value)} />
-        <button className="btn btn-primary shrink-0" onClick={load}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          load();
+        }}
+        className="flex gap-2 mt-4"
+      >
+        <input
+          className="field"
+          placeholder="Search parent, mobile, email, student, or class"
+          value={q}
+          onChange={(e) => Q(e.target.value)}
+        />
+        <button type="submit" className="btn btn-primary shrink-0">
           Search
         </button>
-      </div>
+      </form>
       <div className="mt-3 divide-y divide-slate-100">
         {items.map((u) => (
-          <div className="py-4 flex flex-wrap items-center justify-between gap-3" key={u.id}>
-            <div>
-              <b className="text-slate-900">{u.name}</b>
-              <p className="text-sm muted">
+          <div className="py-4 flex flex-wrap items-start justify-between gap-3" key={u.id}>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="text-slate-900">{u.name}</b>
+                {u.email && (
+                  <span
+                    className={`pill text-[11px] ${
+                      u.emailVerifiedAt
+                        ? '!bg-emerald-50 !text-emerald-700 border border-emerald-200'
+                        : '!bg-amber-50 !text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {u.emailVerifiedAt ? 'Email verified' : 'Email pending'}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm muted mt-0.5">
                 {u.mobile} · {u.email || 'No email'} · {u._count.students} students · {u._count.enquiries} enquiries
               </p>
+              {Array.isArray(u.students) && u.students.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {u.students.map((st: any) => (
+                    <div
+                      key={st.id}
+                      className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
+                    >
+                      <b className="text-navy">{st.name}</b> · <span className="font-semibold text-blue">{st.schoolClass?.name}</span> ·{' '}
+                      {st.board} · {st.preferredMode} · {st.locality}, {st.city}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <select className="field !w-auto" value={u.status} onChange={(e) => change(u.id, e.target.value)}>
               <option>ACTIVE</option>
