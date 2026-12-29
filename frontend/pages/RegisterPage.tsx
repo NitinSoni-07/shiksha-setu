@@ -22,6 +22,7 @@ type C = { id: string; name: string };
 
 export default function Register() {
   const [classes, S] = useState<C[]>([]);
+  const [subjects, setSubjects] = useState<C[]>([]);
   const [f, F] = useState({
     parentName: '',
     mobile: '',
@@ -33,6 +34,8 @@ export default function Register() {
     locality: '',
     preferredMode: 'BOTH',
     board: 'CBSE',
+    subjectIds: [] as string[],
+    subjectNote: '',
   });
   const [showPass, setShowPass] = useState(false);
   const [error, E] = useState('');
@@ -51,7 +54,10 @@ export default function Register() {
   useEffect(() => {
     fetch('/api/meta')
       .then((r) => r.json())
-      .then((d) => S(d.classes || []));
+      .then((d) => {
+        S(d.classes || []);
+        setSubjects(d.subjects || []);
+      });
   }, []);
 
   useEffect(() => {
@@ -65,6 +71,15 @@ export default function Register() {
   function set(k: string, v: string) {
     const nextVal = k === 'mobile' ? normalizeIndianMobile(v) : v;
     F((x) => ({ ...x, [k]: nextVal }));
+  }
+
+  function toggleSubject(subjectId: string) {
+    F((x) => ({
+      ...x,
+      subjectIds: x.subjectIds.includes(subjectId)
+        ? x.subjectIds.filter((id) => id !== subjectId)
+        : [...x.subjectIds, subjectId],
+    }));
   }
 
   const passChecks = checkPasswordStrength(f.password);
@@ -557,6 +572,45 @@ export default function Register() {
                     </select>
                   </label>
                 </div>
+
+                {subjects.length > 0 && (
+                  <div className="mt-4">
+                    <span className="block text-sm font-semibold text-slate-700">
+                      Subjects needed <span className="text-xs muted font-normal">(select one or more)</span>
+                    </span>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {subjects.map((sub) => {
+                        const selected = f.subjectIds.includes(sub.id);
+                        return (
+                          <button
+                            type="button"
+                            key={sub.id}
+                            onClick={() => toggleSubject(sub.id)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+                              selected
+                                ? 'bg-blue text-white border-blue shadow-sm'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-blue'
+                            }`}
+                          >
+                            {selected ? '✓ ' : '+ '}
+                            {sub.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <label className="block text-sm font-semibold text-slate-700 mt-4">
+                  Subject / requirement note <span className="text-xs muted font-normal">(optional)</span>
+                  <input
+                    className="field mt-1.5"
+                    maxLength={200}
+                    placeholder="e.g. Maths & Science board prep, evening slot"
+                    value={f.subjectNote}
+                    onChange={(e) => set('subjectNote', e.target.value)}
+                  />
+                </label>
               </div>
 
               {error && <div className="alert-error mt-5">{error}</div>}

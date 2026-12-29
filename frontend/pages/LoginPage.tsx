@@ -29,7 +29,9 @@ export default function Login() {
         B(false);
         return;
       }
-      router.push(d.role === 'SUPER_ADMIN' ? '/admin' : '/parent');
+      router.push(
+        d.role === 'SUPER_ADMIN' ? '/admin' : d.role === 'TEACHER' ? '/teacher' : '/parent'
+      );
     } catch {
       E('Unable to sign in right now. Please try again.');
       B(false);
@@ -60,7 +62,7 @@ export default function Login() {
           </p>
           <div className="mt-8 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs text-blue-100">
             <ShieldCheck size={15} className="text-emerald-300" />
-            Role-protected parent &amp; admin workspace
+            Role-protected parent, tutor &amp; admin workspace
           </div>
         </div>
         <p className="text-xs text-white/50 relative">© {new Date().getFullYear()} ShikshaSetu</p>
@@ -127,9 +129,14 @@ export default function Login() {
             </Link>
           </p>
           <p className="text-sm muted text-center mt-6 pt-5 border-t border-slate-100">
-            New here?{' '}
+            New parent?{' '}
             <Link className="text-blue font-bold hover:underline" href="/register">
-              Create an account
+              Create parent account
+            </Link>
+            {' · '}
+            Tutor?{' '}
+            <Link className="text-emerald-700 font-bold hover:underline" href="/register/teacher">
+              Register as tutor
             </Link>
           </p>
           <p className="text-xs muted mt-4 text-center">

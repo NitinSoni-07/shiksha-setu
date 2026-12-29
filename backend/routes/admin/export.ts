@@ -26,7 +26,16 @@ export async function GET(req: Request) {
         status: true,
         createdAt: true,
         students: {
-          select: { name: true, board: true, preferredMode: true, city: true, locality: true, schoolClass: { select: { name: true } } },
+          select: {
+            name: true,
+            board: true,
+            preferredMode: true,
+            city: true,
+            locality: true,
+            subjectNote: true,
+            schoolClass: { select: { name: true } },
+            subjects: { select: { subject: { select: { name: true } } } },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -42,7 +51,12 @@ export async function GET(req: Request) {
         x.emailVerifiedAt ? 'Yes' : 'No',
         x.status,
         x.students
-          .map((s) => `${s.name} - ${s.schoolClass.name} (${s.board}, ${s.preferredMode}, ${s.locality}, ${s.city})`)
+          .map((s) => {
+            const subNames = s.subjects.map((sb) => sb.subject.name);
+            if (s.subjectNote) subNames.push(s.subjectNote);
+            const subStr = subNames.length ? ` | Subjects: ${subNames.join(', ')}` : '';
+            return `${s.name} - ${s.schoolClass.name} (${s.board}, ${s.preferredMode}${subStr}, ${s.locality}, ${s.city})`;
+          })
           .join(' | '),
         x.createdAt.toISOString(),
       ]),

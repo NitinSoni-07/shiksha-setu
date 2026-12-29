@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@backend/lib/db';
 import { requireRole } from '@backend/lib/auth';
-import { cacheDel } from '@backend/lib/cache';
+import { cacheDel, invalidateTeacherCaches } from '@backend/lib/cache';
 import { jsonError, clientIp } from '@backend/lib/http';
 
 export async function GET() {
@@ -55,7 +55,7 @@ export async function PATCH(req: Request) {
       });
       return updated;
     });
-    await cacheDel('cache:meta');
+    await Promise.all([cacheDel('cache:meta'), invalidateTeacherCaches()]);
     return NextResponse.json({ item });
   } catch {
     return jsonError('Subject update failed; check for duplicates.', 409);
@@ -73,6 +73,6 @@ export async function DELETE(req: Request) {
       data: { actorId: a.id, action: 'DEACTIVATE', entity: 'Subject', entityId: id, ipAddress: clientIp(req) },
     });
   });
-  await cacheDel('cache:meta');
+  await Promise.all([cacheDel('cache:meta'), invalidateTeacherCaches()]);
   return NextResponse.json({ ok: true });
 }

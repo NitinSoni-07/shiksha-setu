@@ -437,6 +437,11 @@ export default function StudentTuitionBoard({
                           {item.locality}, {item.city}
                         </b>
                         .
+                        {((item.subjects && item.subjects.length > 0) || item.subjectNote) && (
+                          <div className="mt-1.5 font-semibold text-blue">
+                            Subjects: {[...(item.subjects || []), item.subjectNote].filter(Boolean).join(', ')}
+                          </div>
+                        )}
                       </div>
 
                       <p className="text-[11px] muted mt-2.5 flex items-center gap-1.5">
@@ -518,6 +523,14 @@ export default function StudentTuitionBoard({
                 <span className="text-xs muted block">Posted On</span>
                 <b className="text-navy">{new Date(detailItem.postedAt).toLocaleDateString('en-IN')}</b>
               </div>
+              {((detailItem.subjects && detailItem.subjects.length > 0) || detailItem.subjectNote) && (
+                <div className="bg-blue-50/70 rounded-xl p-3 border border-blue-100 col-span-2">
+                  <span className="text-xs muted block">Subjects Needed</span>
+                  <b className="text-navy">
+                    {[...(detailItem.subjects || []), detailItem.subjectNote].filter(Boolean).join(', ')}
+                  </b>
+                </div>
+              )}
             </div>
 
             <div className="alert-info mt-4 text-xs">

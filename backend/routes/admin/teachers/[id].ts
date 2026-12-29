@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@backend/lib/db';
 import { requireRole } from '@backend/lib/auth';
+import { invalidateTeacherCaches } from '@backend/lib/cache';
 import { jsonError, clientIp } from '@backend/lib/http';
 import { TEACHER_ADMIN_INCLUDE } from '../teachers';
 
@@ -49,6 +50,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const item = await db.$transaction(async (tx) => {
       await tx.teacher.update({ where: { id }, data });
+
       if (qualifications) {
         await tx.teacherQualification.deleteMany({ where: { teacherId: id } });
         if (qualifications.length) {
@@ -57,6 +59,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           });
         }
       }
+
       if (offerings) {
         await tx.teacherOffering.deleteMany({ where: { teacherId: id } });
         if (offerings.length) {
@@ -64,17 +67,45 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             data: offerings.map((o) => ({ ...o, teacherId: id })),
           });
         }
+
+        // Deactivate any prices whose class+subject offering was removed from the teacher profile.
+        const activePrices = await tx.tuitionPrice.findMany({
+          where: { teacherId: id, active: true },
+          select: { id: true, classId: true, subjectId: true },
+        });
+        const offeringKeys = new Set(offerings.map((o) => `${o.classId}|${o.subjectId}`));
+        const orphanedIds = activePrices
+          .filter((pr) => !offeringKeys.has(`${pr.classId}|${pr.subjectId}`))
+          .map((pr) => pr.id);
+        if (orphanedIds.length) {
+          await tx.tuitionPrice.updateMany({
+            where: { id: { in: orphanedIds } },
+            data: { active: false },
+          });
+        }
       }
+
+      // If teacher narrows teaching mode from BOTH to ONLINE/OFFLINE, deactivate mismatched fee modes.
+      if (data.mode && data.mode !== 'BOTH') {
+        await tx.tuitionPrice.updateMany({
+          where: { teacherId: id, active: true, mode: { not: data.mode } },
+          data: { active: false },
+        });
+      }
+
       const updated = await tx.teacher.findUniqueOrThrow({
         where: { id },
         include: TEACHER_ADMIN_INCLUDE,
       });
+
       await tx.auditLog.create({
         data: { actorId: a.id, action: 'UPDATE', entity: 'Teacher', entityId: id, ipAddress: clientIp(req) },
       });
+
       return updated;
     });
 
+    await invalidateTeacherCaches(id);
     return NextResponse.json({ ok: true, id, item });
   } catch {
     return jsonError('Teacher update failed. Check profile values and class/subject assignments.', 409);
@@ -91,5 +122,6 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
       data: { actorId: a.id, action: 'DEACTIVATE', entity: 'Teacher', entityId: id, ipAddress: clientIp(req) },
     });
   });
+  await invalidateTeacherCaches(id);
   return NextResponse.json({ ok: true });
 }

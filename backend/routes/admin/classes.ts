@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@backend/lib/db';
 import { requireRole } from '@backend/lib/auth';
-import { cacheDel } from '@backend/lib/cache';
+import { cacheDel, invalidateTeacherCaches } from '@backend/lib/cache';
 import { jsonError, clientIp } from '@backend/lib/http';
 
 const schema = z.object({
@@ -53,7 +53,7 @@ export async function PATCH(req: Request) {
       });
       return updated;
     });
-    await cacheDel('cache:meta');
+    await Promise.all([cacheDel('cache:meta'), invalidateTeacherCaches()]);
     return NextResponse.json({ item });
   } catch {
     return jsonError('Class cannot be updated; check duplicate values or existing dependencies.', 409);

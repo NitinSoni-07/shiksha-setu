@@ -23,6 +23,8 @@ export async function GET(req: Request) {
                     OR: [
                       { name: { contains: q, mode: 'insensitive' } },
                       { schoolClass: { name: { contains: q, mode: 'insensitive' } } },
+                      { subjectNote: { contains: q, mode: 'insensitive' } },
+                      { subjects: { some: { subject: { name: { contains: q, mode: 'insensitive' } } } } },
                     ],
                   },
                 },
@@ -47,7 +49,9 @@ export async function GET(req: Request) {
           preferredMode: true,
           city: true,
           locality: true,
+          subjectNote: true,
           schoolClass: { select: { name: true } },
+          subjects: { select: { subject: { select: { name: true } } } },
         },
         orderBy: { createdAt: 'asc' },
       },

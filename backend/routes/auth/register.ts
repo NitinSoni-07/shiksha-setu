@@ -32,6 +32,8 @@ const schema = z.object({
   locality: z.string().trim().min(2, 'Locality must be at least 2 characters.').max(100),
   preferredMode: z.enum(['ONLINE', 'OFFLINE', 'BOTH']),
   board: z.enum(['CBSE', 'ICSE', 'STATE_BOARD', 'OTHER']).default('CBSE'),
+  subjectIds: z.array(z.string().min(1)).max(20).optional(),
+  subjectNote: z.string().trim().max(200).optional(),
 });
 
 export async function POST(req: Request) {
@@ -53,6 +55,17 @@ export async function POST(req: Request) {
     const classExists = await db.schoolClass.findUnique({ where: { id: d.classId } });
     if (!classExists) return jsonError('Please select a valid class.');
 
+    const uniqueSubjectIds = [...new Set(d.subjectIds || [])];
+    if (uniqueSubjectIds.length) {
+      const validSubjects = await db.subject.findMany({
+        where: { id: { in: uniqueSubjectIds }, active: true },
+        select: { id: true },
+      });
+      if (validSubjects.length !== uniqueSubjectIds.length) {
+        return jsonError('Please select valid active subjects.');
+      }
+    }
+
     const user = await db.user.create({
       data: {
         name: d.parentName,
@@ -69,6 +82,10 @@ export async function POST(req: Request) {
             locality: d.locality,
             preferredMode: d.preferredMode,
             board: d.board,
+            subjectNote: d.subjectNote || null,
+            ...(uniqueSubjectIds.length
+              ? { subjects: { create: uniqueSubjectIds.map((subjectId) => ({ subjectId })) } }
+              : {}),
           },
         },
       },

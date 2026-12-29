@@ -25,17 +25,18 @@ const filters = z
 export async function GET(req: Request) {
   const u = new URL(req.url);
   const p = filters.safeParse(Object.fromEntries(u.searchParams));
-  if (!p.success) return jsonError('Invalid search filters.');
+  if (!p.success) return jsonError(p.error.issues[0]?.message || 'Invalid search filters.');
 
   const f = p.data;
+  const ver = (await cacheGet<number>('cache:teacher-search:ver')) ?? 1;
   const cacheKey =
-    'cache:teacher-search:' +
+    `cache:teacher-search:v${ver}:` +
     new URLSearchParams([...u.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b))).toString();
   const cached = await cacheGet<unknown[]>(cacheKey);
   if (cached) {
     return NextResponse.json(
       { items: cached },
-      { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+      { headers: { 'Cache-Control': 'public, max-age=0, s-maxage=5, stale-while-revalidate=15' } }
     );
   }
 
@@ -54,6 +55,9 @@ export async function GET(req: Request) {
     `;
     localityTeacherIds = rows.map((r) => r.id);
   }
+
+  const requirePeriodFeeMatch =
+    f.minFee !== undefined || f.maxFee !== undefined || f.sort === 'fee_asc' || f.sort === 'fee_desc';
 
   const cityTerm = f.city?.trim();
   const teachers = await db.teacher.findMany({
@@ -76,18 +80,28 @@ export async function GET(req: Request) {
           }
         : {}),
       ...(f.mode ? { mode: { in: [f.mode, 'BOTH'] } } : {}),
-      prices: {
-        some: {
-          active: true,
-          period: f.period,
-          ...(f.classId ? { classId: f.classId } : {}),
-          ...(f.subjectId ? { subjectId: f.subjectId } : {}),
-          ...(f.mode ? { mode: { in: [f.mode, 'BOTH'] } } : {}),
-          ...(f.minFee !== undefined || f.maxFee !== undefined
-            ? { amount: { ...(f.minFee !== undefined ? { gte: f.minFee } : {}), ...(f.maxFee !== undefined ? { lte: f.maxFee } : {}) } }
-            : {}),
-        },
-      },
+      ...(requirePeriodFeeMatch
+        ? {
+            prices: {
+              some: {
+                active: true,
+                period: f.period,
+                subject: { is: { active: true } },
+                ...(f.classId ? { classId: f.classId } : {}),
+                ...(f.subjectId ? { subjectId: f.subjectId } : {}),
+                ...(f.mode ? { mode: { in: [f.mode, 'BOTH'] } } : {}),
+                ...(f.minFee !== undefined || f.maxFee !== undefined
+                  ? {
+                      amount: {
+                        ...(f.minFee !== undefined ? { gte: f.minFee } : {}),
+                        ...(f.maxFee !== undefined ? { lte: f.maxFee } : {}),
+                      },
+                    }
+                  : {}),
+              },
+            },
+          }
+        : {}),
     },
     select: {
       id: true,
@@ -100,14 +114,32 @@ export async function GET(req: Request) {
       localities: true,
       mode: true,
       verified: true,
-      offerings: { select: { schoolClass: { select: { name: true } }, subject: { select: { name: true } }, board: true } },
+      offerings: {
+        where: { subject: { is: { active: true } } },
+        select: {
+          classId: true,
+          subjectId: true,
+          board: true,
+          schoolClass: { select: { name: true } },
+          subject: { select: { name: true } },
+        },
+      },
       prices: {
         where: {
           active: true,
-          period: f.period,
+          subject: { is: { active: true } },
           ...(f.classId ? { classId: f.classId } : {}),
           ...(f.subjectId ? { subjectId: f.subjectId } : {}),
           ...(f.mode ? { mode: { in: [f.mode, 'BOTH'] } } : {}),
+          ...(requirePeriodFeeMatch ? { period: f.period } : {}),
+          ...(f.minFee !== undefined || f.maxFee !== undefined
+            ? {
+                amount: {
+                  ...(f.minFee !== undefined ? { gte: f.minFee } : {}),
+                  ...(f.maxFee !== undefined ? { lte: f.maxFee } : {}),
+                },
+              }
+            : {}),
         },
         select: { id: true, classId: true, subjectId: true, period: true, mode: true, amount: true },
         orderBy: { amount: 'asc' },
@@ -120,18 +152,41 @@ export async function GET(req: Request) {
         : [{ verified: 'desc' }, { experienceYears: 'desc' }],
   });
 
+  const normalized = teachers.map((t) => {
+    const validOfferingKeys = new Set(
+      t.offerings
+        .filter((o) => !f.board || o.board === f.board)
+        .map((o) => `${o.classId}|${o.subjectId}`)
+    );
+    const compatiblePrices = t.prices.filter(
+      (pr) =>
+        validOfferingKeys.has(`${pr.classId}|${pr.subjectId}`) &&
+        (t.mode === 'BOTH' || pr.mode === t.mode)
+    );
+    const exactPeriodPrices = compatiblePrices.filter((pr) => pr.period === f.period);
+    const orderedPrices =
+      exactPeriodPrices.length > 0 || requirePeriodFeeMatch ? exactPeriodPrices : compatiblePrices;
+
+    return {
+      ...t,
+      prices: orderedPrices,
+    };
+  });
+
+  const filtered = requirePeriodFeeMatch ? normalized.filter((t) => t.prices.length > 0) : normalized;
+
   const sorted =
     f.sort === 'fee_asc' || f.sort === 'fee_desc'
-      ? [...teachers].sort((a, b) => {
+      ? [...filtered].sort((a, b) => {
           const fa = a.prices[0]?.amount ?? Number.MAX_SAFE_INTEGER;
           const fb = b.prices[0]?.amount ?? Number.MAX_SAFE_INTEGER;
           return f.sort === 'fee_asc' ? fa - fb : fb - fa;
         })
-      : teachers;
+      : filtered;
 
   await cacheSet(cacheKey, sorted, 15);
   return NextResponse.json(
     { items: sorted },
-    { headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' } }
+    { headers: { 'Cache-Control': 'public, max-age=0, s-maxage=5, stale-while-revalidate=15' } }
   );
 }

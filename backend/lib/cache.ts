@@ -40,3 +40,19 @@ export async function cacheDel(...keys: string[]) {
     /* cache invalidation must not break a write path */
   }
 }
+
+export async function cacheIncr(key: string): Promise<number | null> {
+  try {
+    const result = await command(['INCR', key]);
+    return typeof result === 'number' ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function invalidateTeacherCaches(teacherId?: string) {
+  await Promise.all([
+    cacheIncr('cache:teacher-search:ver'),
+    teacherId ? cacheDel(`cache:teacher:${teacherId}`) : Promise.resolve(),
+  ]);
+}

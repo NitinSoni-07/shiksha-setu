@@ -34,11 +34,11 @@ export async function POST(req: Request) {
   const result = await db.$transaction(async (tx) => {
     const student = await tx.student.findFirst({
       where: { id: studentId, parentId: user.id },
-      select: { id: true, classId: true, board: true, preferredMode: true },
+      select: { id: true, name: true, classId: true, board: true, preferredMode: true },
     });
     const teacher = await tx.teacher.findFirst({
       where: { id: teacherId, active: true, available: true },
-      select: { id: true },
+      select: { id: true, name: true, mode: true },
     });
     if (!student || !teacher) {
       return { ok: false as const, error: 'Student or teacher is not available.', status: 404 as const };
@@ -48,18 +48,35 @@ export async function POST(req: Request) {
     await tx.$queryRaw`SELECT id FROM "Student" WHERE id = ${student.id} FOR UPDATE`;
 
     const offering = await tx.teacherOffering.findFirst({
-      where: { teacherId: teacher.id, classId: student.classId, subjectId, board: student.board },
-      select: { id: true },
+      where: {
+        teacherId: teacher.id,
+        classId: student.classId,
+        subjectId,
+        board: student.board,
+        subject: { is: { active: true } },
+      },
+      select: { id: true, subject: { select: { name: true } } },
     });
     if (!offering) {
       return { ok: false as const, error: 'This tutor does not teach the selected student class, subject and board.', status: 400 as const };
     }
 
     const price = await tx.tuitionPrice.findFirst({
-      where: { id: priceId, teacherId: teacher.id, classId: student.classId, subjectId, active: true },
+      where: {
+        id: priceId,
+        teacherId: teacher.id,
+        classId: student.classId,
+        subjectId,
+        active: true,
+        subject: { is: { active: true } },
+      },
     });
     if (!price) {
       return { ok: false as const, error: 'The selected fee is no longer available. Refresh the tutor profile.', status: 409 as const };
+    }
+
+    if (teacher.mode !== 'BOTH' && price.mode !== teacher.mode) {
+      return { ok: false as const, error: 'The selected fee mode no longer matches tutor availability. Refresh the profile.', status: 409 as const };
     }
 
     if (student.preferredMode !== 'BOTH' && price.mode !== 'BOTH' && price.mode !== student.preferredMode) {
@@ -94,11 +111,14 @@ export async function POST(req: Request) {
       },
     });
 
+    const periodLabel = price.period.toLowerCase();
+    const subjectName = offering.subject.name;
+
     await tx.notification.create({
       data: {
         userId: user.id,
         title: 'Tuition enquiry submitted',
-        body: 'Your enquiry has been received and is pending admin review.',
+        body: `Your enquiry for ${student.name} (${subjectName}) with ${teacher.name} (₹${price.amount}/${periodLabel}) has been received and is pending admin review.`,
       },
     });
 
@@ -111,7 +131,7 @@ export async function POST(req: Request) {
         data: admins.map((a) => ({
           userId: a.id,
           title: 'New tuition enquiry',
-          body: `A parent submitted an enquiry for ${price.period.toLowerCase()} tuition. Review it in the admin dashboard.`,
+          body: `${user.name} submitted an enquiry for ${student.name} (${subjectName}) with ${teacher.name} — ₹${price.amount}/${periodLabel}.`,
         })),
       });
     }
@@ -140,7 +160,13 @@ export async function PATCH(req: Request) {
   const result = await db.$transaction(async (tx) => {
     const existing = await tx.enquiry.findFirst({
       where: { id: parsed.data.id, parentId: user.id },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        student: { select: { name: true } },
+        teacher: { select: { name: true } },
+        subject: { select: { name: true } },
+      },
     });
     if (!existing) {
       return { ok: false as const, error: 'Enquiry not found.', status: 404 as const };
@@ -157,11 +183,13 @@ export async function PATCH(req: Request) {
       return { ok: false as const, error: 'Only pending enquiries can be cancelled.', status: 409 as const };
     }
 
+    const detail = `${existing.student.name}${existing.subject ? ` · ${existing.subject.name}` : ''} with ${existing.teacher.name}`;
+
     await tx.notification.create({
       data: {
         userId: user.id,
         title: 'Tuition enquiry cancelled',
-        body: 'Your pending tuition enquiry has been cancelled.',
+        body: `Your pending enquiry (${detail}) has been cancelled.`,
       },
     });
 
@@ -174,7 +202,7 @@ export async function PATCH(req: Request) {
         data: admins.map((a) => ({
           userId: a.id,
           title: 'Tuition enquiry cancelled',
-          body: 'A parent cancelled a pending tuition enquiry.',
+          body: `${user.name} cancelled a pending enquiry (${detail}).`,
         })),
       });
     }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@backend/lib/db';
 import { requireRole } from '@backend/lib/auth';
+import { invalidateTeacherCaches } from '@backend/lib/cache';
 import { jsonError, clientIp } from '@backend/lib/http';
 
 const qualification = z.object({
@@ -75,6 +76,7 @@ export async function POST(req: Request) {
       });
       return created;
     });
+    await invalidateTeacherCaches(item.id);
     return NextResponse.json({ ok: true, id: item.id, item }, { status: 201 });
   } catch {
     return jsonError('Teacher could not be created. Check class/subject selections and duplicate offerings.', 409);

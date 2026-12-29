@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Bell, BookOpen, CheckCircle2, GraduationCap, Heart, LogOut, Mail, RefreshCw, UserCheck, Users } from 'lucide-react';
+import { Bell, BookOpen, CheckCircle2, CreditCard, GraduationCap, Heart, LogOut, Mail, RefreshCw, UserCheck, Users, X } from 'lucide-react';
+import { siteConfig } from '@shared/site-config';
 
 type Data = {
   user: { name: string; email: string | null; emailVerifiedAt?: string | null };
@@ -11,6 +12,7 @@ type Data = {
   enquiries: any[];
   notifications: any[];
   favourites: any[];
+  reviews?: { teacherId: string; rating: number; approved: boolean }[];
 };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -42,6 +44,17 @@ export default function Parent() {
   const [verifyErr, setVerifyErr] = useState(false);
   const [verifyCooldown, setVerifyCooldown] = useState(0);
   const [classes, setClasses] = useState<any[]>([]);
+  const [subjects, setSubjects] = useState<any[]>([]);
+  const [payingEnquiryId, setPayingEnquiryId] = useState<string | null>(null);
+  const [demoOrder, setDemoOrder] = useState<{
+    orderId: string;
+    amount: number;
+    commissionAmount: number;
+    teacherPayout: number;
+    commissionPercent: number;
+    description: string;
+  } | null>(null);
+  const [verifyingPay, setVerifyingPay] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -68,7 +81,10 @@ export default function Parent() {
     load();
     fetch('/api/meta')
       .then((r) => r.json())
-      .then((m) => setClasses(m.classes || []))
+      .then((m) => {
+        setClasses(m.classes || []);
+        setSubjects(m.subjects || []);
+      })
       .catch(() => {});
   }, []);
 
@@ -186,6 +202,93 @@ export default function Parent() {
   async function removeFavourite(id: string) {
     await fetch(`/api/favourites?teacherId=${id}`, { method: 'DELETE' });
     load();
+  }
+
+  async function startPayment(enquiryId: string) {
+    if (payingEnquiryId) return;
+    setPayingEnquiryId(enquiryId);
+    setEnqMsg('');
+    setEnqErr(false);
+    try {
+      const r = await fetch('/api/payments/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enquiryId }),
+      });
+      const order = await r.json();
+      if (!r.ok) {
+        setEnqErr(true);
+        setEnqMsg(order.error || 'Could not start payment.');
+        return;
+      }
+
+      if (order.mode === 'DEMO') {
+        setDemoOrder(order);
+        return;
+      }
+
+      // Live Razorpay checkout mode
+      await new Promise<void>((resolve, reject) => {
+        if ((window as any).Razorpay) return resolve();
+        const s = document.createElement('script');
+        s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error('Failed to load Razorpay'));
+        document.body.appendChild(s);
+      });
+
+      const rzp = new (window as any).Razorpay({
+        key: order.keyId,
+        amount: order.amount * 100,
+        currency: order.currency || 'INR',
+        name: siteConfig.siteName,
+        description: order.description,
+        order_id: order.orderId,
+        prefill: { name: d?.user.name, email: d?.user.email || undefined },
+        handler: async (resp: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => {
+          const vr = await fetch('/api/payments/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderId: resp.razorpay_order_id,
+              paymentId: resp.razorpay_payment_id,
+              signature: resp.razorpay_signature,
+            }),
+          });
+          const vd = await vr.json();
+          setEnqErr(!vr.ok);
+          setEnqMsg(vr.ok ? 'Fee payment verified and booking confirmed!' : vd.error || 'Payment verification failed.');
+          if (vr.ok) await load();
+        },
+      });
+      rzp.open();
+    } catch {
+      setEnqErr(true);
+      setEnqMsg('Unable to start checkout right now.');
+    } finally {
+      setPayingEnquiryId(null);
+    }
+  }
+
+  async function confirmDemoPayment() {
+    if (!demoOrder || verifyingPay) return;
+    setVerifyingPay(true);
+    try {
+      const r = await fetch('/api/payments/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: demoOrder.orderId }),
+      });
+      const x = await r.json();
+      setEnqErr(!r.ok);
+      setEnqMsg(r.ok ? 'Payment completed and booking confirmed!' : x.error || 'Payment verification failed.');
+      if (r.ok) {
+        setDemoOrder(null);
+        await load();
+      }
+    } finally {
+      setVerifyingPay(false);
+    }
   }
 
   if (err) {
@@ -339,7 +442,7 @@ export default function Parent() {
         </div>
 
         <div className="grid lg:grid-cols-2 gap-6 mt-7">
-          <StudentSection students={d.students} classes={classes} onChanged={load} />
+          <StudentSection students={d.students} classes={classes} subjects={subjects} onChanged={load} />
           <section className="card p-6">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-xl font-extrabold text-navy">Tuition enquiries</h2>
@@ -363,10 +466,29 @@ export default function Parent() {
                       </div>
                       <span className={`pill ${STATUS_BADGE[x.status] || ''}`}>{x.status.replaceAll('_', ' ')}</span>
                     </div>
-                    {x.quotedAmount && (
-                      <p className="text-sm font-semibold text-navy mt-1.5 tabular-nums">
-                        Quoted fee: ₹{x.quotedAmount.toLocaleString('en-IN')} / {x.pricePeriod?.toLowerCase()}
-                      </p>
+                    {x.quotedAmount != null && (
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        <p className="text-sm font-semibold text-navy tabular-nums">
+                          Quoted fee: ₹{x.quotedAmount.toLocaleString('en-IN')} / {x.pricePeriod?.toLowerCase()}
+                        </p>
+                        {x.payments?.length > 0 ? (
+                          <span className="pill !bg-emerald-50 !text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 size={12} /> Paid online (₹{x.payments[0].amount.toLocaleString('en-IN')})
+                          </span>
+                        ) : (
+                          !['CANCELLED', 'REJECTED'].includes(x.status) && (
+                            <button
+                              type="button"
+                              disabled={payingEnquiryId === x.id}
+                              onClick={() => startPayment(x.id)}
+                              className="btn bg-emerald-600 hover:bg-emerald-700 text-white py-1.5 px-3 text-xs"
+                            >
+                              <CreditCard size={13} />
+                              {payingEnquiryId === x.id ? 'Starting…' : `Pay ₹${x.quotedAmount.toLocaleString('en-IN')}`}
+                            </button>
+                          )
+                        )}
+                      </div>
                     )}
                     {x.message && (
                       <p className="text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 mt-2">
@@ -388,7 +510,17 @@ export default function Parent() {
                         {cancellingId === x.id ? 'Cancelling…' : 'Cancel enquiry'}
                       </button>
                     )}
-                    {x.status === 'COMPLETED' && <ReviewComposer teacherId={x.teacher.id} />}
+                    {x.status === 'COMPLETED' && (() => {
+                      const existingReview = d.reviews?.find((rv) => rv.teacherId === x.teacher.id);
+                      if (existingReview) {
+                        return (
+                          <p className="text-xs font-semibold text-emerald-700 mt-2.5">
+                            Reviewed ({existingReview.rating}★ · {existingReview.approved ? 'Published' : 'Pending approval'})
+                          </p>
+                        );
+                      }
+                      return <ReviewComposer teacherId={x.teacher.id} onSubmitted={load} />;
+                    })()}
                   </div>
                 ))}
               </div>
@@ -479,6 +611,58 @@ export default function Parent() {
           )}
         </section>
       </div>
+
+      {demoOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="card max-w-md w-full p-6 relative shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setDemoOrder(null)}
+              className="absolute right-4 top-4 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              aria-label="Close payment modal"
+            >
+              <X size={18} />
+            </button>
+            <span className="pill !bg-amber-50 !text-amber-800 border border-amber-200">
+              Razorpay Test / Demo Checkout
+            </span>
+            <h3 className="text-xl font-extrabold text-navy mt-3">Confirm Tuition Payment</h3>
+            <p className="text-xs muted mt-1">{demoOrder.description}</p>
+
+            <div className="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="muted">Total Fee</span>
+                <b className="text-navy">₹{demoOrder.amount.toLocaleString('en-IN')}</b>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="muted">Platform Fee ({demoOrder.commissionPercent}%)</span>
+                <span>₹{demoOrder.commissionAmount.toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="muted">Tutor Payout</span>
+                <span className="text-emerald-700 font-semibold">₹{demoOrder.teacherPayout.toLocaleString('en-IN')}</span>
+              </div>
+              <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-500">
+                Order: {demoOrder.orderId}
+              </div>
+            </div>
+
+            <p className="text-[11px] muted mt-3">
+              Add <code>RAZORPAY_KEY_ID</code> and <code>RAZORPAY_KEY_SECRET</code> in environment variables to switch
+              automatically to live Razorpay UPI/Card checkout.
+            </p>
+
+            <button
+              type="button"
+              disabled={verifyingPay}
+              onClick={confirmDemoPayment}
+              className="btn btn-primary w-full mt-4"
+            >
+              {verifyingPay ? 'Confirming…' : `Pay ₹${demoOrder.amount.toLocaleString('en-IN')} (Confirm)`}
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -486,10 +670,12 @@ export default function Parent() {
 function StudentSection({
   students,
   classes,
+  subjects,
   onChanged,
 }: {
   students: any[];
   classes: any[];
+  subjects: any[];
   onChanged: () => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -500,6 +686,8 @@ function StudentSection({
     locality: '',
     preferredMode: 'BOTH',
     board: 'CBSE',
+    subjectIds: [] as string[],
+    subjectNote: '',
   });
   const [studentMsg, setStudentMsg] = useState('');
   const [studentErr, setStudentErr] = useState(false);
@@ -515,7 +703,18 @@ function StudentSection({
       locality: s.locality,
       preferredMode: s.preferredMode,
       board: s.board,
+      subjectIds: (s.subjects || []).map((x: any) => x.subjectId || x.subject?.id).filter(Boolean),
+      subjectNote: s.subjectNote || '',
     });
+  }
+
+  function toggleEditSubject(subjectId: string) {
+    setEditForm((x) => ({
+      ...x,
+      subjectIds: x.subjectIds.includes(subjectId)
+        ? x.subjectIds.filter((id) => id !== subjectId)
+        : [...x.subjectIds, subjectId],
+    }));
   }
 
   async function saveEdit() {
@@ -550,7 +749,7 @@ function StudentSection({
     <section className="card p-6">
       <div className="flex justify-between items-center gap-3">
         <h2 className="text-xl font-extrabold text-navy">Your students</h2>
-        <AddStudent classes={classes} onCreated={onChanged} />
+        <AddStudent classes={classes} subjects={subjects} onCreated={onChanged} />
       </div>
       {studentMsg && <div className={`${studentErr ? 'alert-error' : 'alert-success'} mt-3`}>{studentMsg}</div>}
       <div className="mt-2 divide-y divide-slate-100">
@@ -602,6 +801,33 @@ function StudentSection({
                   <option value="ONLINE">Online</option>
                   <option value="OFFLINE">Home tuition</option>
                 </select>
+                {subjects.length > 0 && (
+                  <div className="sm:col-span-2 flex flex-wrap gap-1.5">
+                    {subjects.map((sub) => {
+                      const active = editForm.subjectIds.includes(sub.id);
+                      return (
+                        <button
+                          type="button"
+                          key={sub.id}
+                          onClick={() => toggleEditSubject(sub.id)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                            active ? 'bg-blue text-white border-blue' : 'bg-white text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {sub.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <input
+                  className="field sm:col-span-2"
+                  maxLength={200}
+                  placeholder="Subject / requirement note (optional)"
+                  value={editForm.subjectNote}
+                  onChange={(e) => setEditForm((x) => ({ ...x, subjectNote: e.target.value }))}
+                />
                 <div className="flex gap-2 sm:col-span-2">
                   <button type="button" className="btn btn-primary py-2 text-xs" onClick={saveEdit}>
                     Save changes
@@ -621,6 +847,11 @@ function StudentSection({
                   <p className="text-sm muted mt-1">
                     {s.schoolClass.name} · {s.board} · {s.preferredMode} · {s.city}, {s.locality}
                   </p>
+                  {((s.subjects && s.subjects.length > 0) || s.subjectNote) && (
+                    <p className="text-xs font-medium text-blue mt-1">
+                      Subjects: {[...(s.subjects || []).map((x: any) => x.subject?.name), s.subjectNote].filter(Boolean).join(', ')}
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-3 text-xs shrink-0">
                   <button type="button" className="text-blue font-semibold hover:underline" onClick={() => startEdit(s)}>
@@ -643,20 +874,34 @@ function StudentSection({
   );
 }
 
-function ReviewComposer({ teacherId }: { teacherId: string }) {
+function ReviewComposer({ teacherId, onSubmitted }: { teacherId: string; onSubmitted: () => void }) {
   const [open, O] = useState(false);
   const [rating, R] = useState('5');
   const [comment, C] = useState('');
+  const [busy, setBusy] = useState(false);
   const [msg, M] = useState('');
+  const [err, setErr] = useState(false);
   async function submit() {
-    const r = await fetch('/api/reviews', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ teacherId, rating: Number(rating), comment }),
-    });
-    const d = await r.json();
-    M(r.ok ? 'Review submitted for moderation.' : d.error || 'Could not submit review.');
-    if (r.ok) O(false);
+    if (busy) return;
+    setBusy(true);
+    M('');
+    setErr(false);
+    try {
+      const r = await fetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teacherId, rating: Number(rating), comment }),
+      });
+      const d = await r.json();
+      setErr(!r.ok);
+      M(r.ok ? 'Review submitted for moderation.' : d.error || 'Could not submit review.');
+      if (r.ok) {
+        O(false);
+        onSubmitted();
+      }
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <div className="mt-2.5">
@@ -676,13 +921,14 @@ function ReviewComposer({ teacherId }: { teacherId: string }) {
           <textarea
             className="field mt-2"
             rows={2}
+            maxLength={1000}
             placeholder="Share your experience"
             value={comment}
             onChange={(e) => C(e.target.value)}
           />
           <div className="flex items-center gap-3 mt-2">
-            <button className="btn btn-primary py-2 text-xs" onClick={submit}>
-              Submit review
+            <button className="btn btn-primary py-2 text-xs" disabled={busy} onClick={submit}>
+              {busy ? 'Submitting…' : 'Submit review'}
             </button>
             <button className="text-xs text-blue font-semibold" onClick={() => O(false)}>
               Cancel
@@ -690,12 +936,12 @@ function ReviewComposer({ teacherId }: { teacherId: string }) {
           </div>
         </div>
       )}
-      {msg && <p className="text-xs muted mt-2">{msg}</p>}
+      {msg && <p className={`text-xs mt-2 ${err ? 'text-red-600' : 'text-emerald-700'}`}>{msg}</p>}
     </div>
   );
 }
 
-function AddStudent({ classes, onCreated }: { classes: any[]; onCreated: () => void }) {
+function AddStudent({ classes, subjects, onCreated }: { classes: any[]; subjects: any[]; onCreated: () => void }) {
   const [open, O] = useState(false);
   const [f, F] = useState({
     name: '',
@@ -704,8 +950,18 @@ function AddStudent({ classes, onCreated }: { classes: any[]; onCreated: () => v
     locality: '',
     preferredMode: 'BOTH',
     board: 'CBSE',
+    subjectIds: [] as string[],
+    subjectNote: '',
   });
   const [msg, M] = useState('');
+  function toggleSub(subjectId: string) {
+    F((x) => ({
+      ...x,
+      subjectIds: x.subjectIds.includes(subjectId)
+        ? x.subjectIds.filter((id) => id !== subjectId)
+        : [...x.subjectIds, subjectId],
+    }));
+  }
   async function submit() {
     const r = await fetch('/api/parent/students', {
       method: 'POST',
@@ -715,7 +971,7 @@ function AddStudent({ classes, onCreated }: { classes: any[]; onCreated: () => v
     const d = await r.json();
     M(r.ok ? 'Student added.' : d.error);
     if (r.ok) {
-      F({ name: '', classId: '', city: '', locality: '', preferredMode: 'BOTH', board: 'CBSE' });
+      F({ name: '', classId: '', city: '', locality: '', preferredMode: 'BOTH', board: 'CBSE', subjectIds: [], subjectNote: '' });
       O(false);
       onCreated();
     }
@@ -772,6 +1028,33 @@ function AddStudent({ classes, onCreated }: { classes: any[]; onCreated: () => v
             <option value="ONLINE">Online</option>
             <option value="OFFLINE">Home tuition</option>
           </select>
+          {subjects.length > 0 && (
+            <div className="sm:col-span-2 flex flex-wrap gap-1.5">
+              {subjects.map((sub) => {
+                const active = f.subjectIds.includes(sub.id);
+                return (
+                  <button
+                    type="button"
+                    key={sub.id}
+                    onClick={() => toggleSub(sub.id)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                      active ? 'bg-blue text-white border-blue' : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {sub.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <input
+            className="field sm:col-span-2"
+            maxLength={200}
+            placeholder="Subject / requirement note (optional)"
+            value={f.subjectNote}
+            onChange={(e) => F((x) => ({ ...x, subjectNote: e.target.value }))}
+          />
           <div className="flex gap-2 sm:col-span-2">
             <button className="btn btn-primary py-2 text-xs" onClick={submit}>
               Save

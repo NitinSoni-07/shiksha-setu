@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { TUITION_MODE_LABELS } from '@shared/constants';
+import { getTeacherAvatar } from '@shared/site-config';
 import type { TeacherDirectoryItem } from '@shared/types';
 
 export type { TeacherDirectoryItem };
@@ -442,7 +443,7 @@ export default function TeacherDirectoryBoard({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <img
-                          src={t.photoUrl || '/teacher-placeholder.svg'}
+                          src={getTeacherAvatar(t.id, t.photoUrl)}
                           alt={t.name}
                           className="w-12 h-12 rounded-2xl object-cover bg-blue-50 border border-slate-100 shrink-0"
                         />
@@ -462,10 +463,18 @@ export default function TeacherDirectoryBoard({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <b className="text-base sm:text-lg text-navy tabular-nums">
-                          {t.prices[0] ? `₹${t.prices[0].amount.toLocaleString('en-IN')}` : '—'}
-                        </b>
-                        <span className="block text-[11px] muted">/{period.toLowerCase()}</span>
+                        {t.prices[0] ? (
+                          <>
+                            <b className="text-base sm:text-lg text-navy tabular-nums">
+                              {t.prices.length > 1 ? 'From ' : ''}₹{t.prices[0].amount.toLocaleString('en-IN')}
+                            </b>
+                            <span className="block text-[11px] muted">/{t.prices[0].period.toLowerCase()}</span>
+                          </>
+                        ) : (
+                          <span className="inline-block text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-1 rounded-lg">
+                            Fee on profile
+                          </span>
+                        )}
                       </div>
                     </div>
 

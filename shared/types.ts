@@ -22,6 +22,8 @@ export type StudentNeed = {
   preferredMode: TuitionMode | string;
   city: string;
   locality: string;
+  subjects?: string[];
+  subjectNote?: string | null;
   postedAt: string;
   applicationsCount: number;
 };
@@ -38,5 +40,5 @@ export type TeacherDirectoryItem = {
   mode: TuitionMode | string;
   verified: boolean;
   offerings: { schoolClass: { name: string }; subject: { name: string }; board: string }[];
-  prices: { amount: number; period: string }[];
+  prices: { id?: string; amount: number; period: string; mode?: string }[];
 };

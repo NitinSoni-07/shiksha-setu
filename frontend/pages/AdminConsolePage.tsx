@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { GraduationCap, LogOut } from 'lucide-react';
+import { getTeacherAvatar } from '@shared/site-config';
 
 type Dash = {
   users: number;
@@ -13,6 +14,9 @@ type Dash = {
   bookings: number;
   pending: number;
   recent: any[];
+  totalRevenue?: number;
+  totalCommission?: number;
+  paidBookings?: number;
 };
 type Ref = { id: string; name: string };
 
@@ -136,6 +140,9 @@ export default function Admin() {
                 { t: 'Teacher profiles', n: d.teachers },
                 { t: 'Total enquiries', n: d.bookings },
                 { t: 'Pending enquiries', n: d.pending },
+                { t: 'Online revenue', n: `₹${Number(d.totalRevenue || 0).toLocaleString('en-IN')}` },
+                { t: 'Platform commission', n: `₹${Number(d.totalCommission || 0).toLocaleString('en-IN')}` },
+                { t: 'Paid bookings', n: d.paidBookings || 0 },
               ].map((x) => (
                 <div className="card p-5" key={x.t}>
                   <p className="muted text-xs sm:text-sm font-semibold">{x.t}</p>
@@ -546,7 +553,7 @@ function TeacherManager() {
             <div className="py-4" key={t.id}>
               <div className="flex gap-3 items-center">
                 <img
-                  src={t.photoUrl || '/teacher-placeholder.svg'}
+                  src={getTeacherAvatar(t.id, t.photoUrl)}
                   alt=""
                   className="w-14 h-14 rounded-xl object-cover bg-mist border border-slate-100"
                 />
@@ -568,7 +575,15 @@ function TeacherManager() {
                   Deactivate
                 </button>
               </div>
-              <PriceEditor teacherId={t.id} offerings={t.offerings} prices={t.prices} onSaved={loadTeachers} />
+              <PriceEditor
+                teacherId={t.id}
+                teacherMode={t.mode}
+                offerings={t.offerings}
+                prices={t.prices}
+                onUpdated={(nextPrices) =>
+                  S((prev) => prev.map((x) => (x.id === t.id ? { ...x, prices: nextPrices } : x)))
+                }
+              />
             </div>
           ))}
         </div>
@@ -579,52 +594,118 @@ function TeacherManager() {
 
 function PriceEditor({
   teacherId,
+  teacherMode,
   offerings,
   prices,
-  onSaved,
+  onUpdated,
 }: {
   teacherId: string;
+  teacherMode: string;
   offerings: any[];
   prices: any[];
-  onSaved: () => void;
+  onUpdated: (nextPrices: any[]) => void;
 }) {
   const [amount, A] = useState('');
   const [period, P] = useState('MONTHLY');
-  const [mode, M] = useState('BOTH');
+  const [mode, M] = useState(teacherMode || 'BOTH');
   const [pair, Pair] = useState('');
   const [note, N] = useState('');
+  const [noteErr, setNoteErr] = useState(false);
   const [savingFee, setSavingFee] = useState(false);
-  const choices = offerings || [];
+  const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setModeFromTeacher(teacherMode);
+  }, [teacherMode]);
+
+  function setModeFromTeacher(nextTeacherMode: string) {
+    if (nextTeacherMode && nextTeacherMode !== 'BOTH') {
+      M(nextTeacherMode);
+    }
+  }
+
+  const dedupedChoices = Object.values(
+    (offerings || []).reduce<Record<string, { key: string; label: string; boards: string[] }>>((acc, o: any) => {
+      const key = `${o.classId}|${o.subjectId}`;
+      if (!acc[key]) {
+        acc[key] = {
+          key,
+          label: `${o.schoolClass.name} · ${o.subject.name}`,
+          boards: [o.board],
+        };
+      } else if (!acc[key].boards.includes(o.board)) {
+        acc[key].boards.push(o.board);
+      }
+      return acc;
+    }, {})
+  );
 
   async function save() {
     if (savingFee) return;
     const [classId, subjectId] = (pair || '').split('|');
     if (!classId || !subjectId) {
-      N('Add a class and subject to this teacher first.');
+      setNoteErr(true);
+      N('Select a class and subject first.');
+      return;
+    }
+    const parsedAmount = Math.round(Number(amount));
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 1000000) {
+      setNoteErr(true);
+      N('Enter a valid fee between ₹1 and ₹10,00,000.');
       return;
     }
     setSavingFee(true);
+    setNoteErr(false);
+    N('');
     try {
       const r = await fetch('/api/admin/pricing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ teacherId, classId, subjectId, period, mode, amount: Number(amount) }),
+        body: JSON.stringify({ teacherId, classId, subjectId, period, mode, amount: parsedAmount }),
       });
       const d = await r.json();
+      setNoteErr(!r.ok);
       N(r.ok ? 'Fee saved.' : d.error || 'Could not save fee.');
-      if (r.ok) onSaved();
+      if (r.ok) {
+        A('');
+        if (Array.isArray(d.prices)) {
+          onUpdated(d.prices);
+        }
+      }
+    } catch {
+      setNoteErr(true);
+      N('Could not save fee right now.');
     } finally {
       setSavingFee(false);
+    }
+  }
+
+  async function deactivateFee(id: string) {
+    if (deactivatingId) return;
+    setDeactivatingId(id);
+    setNoteErr(false);
+    try {
+      const r = await fetch(`/api/admin/pricing?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const d = await r.json();
+      setNoteErr(!r.ok);
+      N(r.ok ? 'Fee deactivated.' : d.error || 'Could not deactivate fee.');
+      if (r.ok && Array.isArray(d.prices)) {
+        onUpdated(d.prices);
+      }
+    } finally {
+      setDeactivatingId(null);
     }
   }
 
   return (
     <div className="mt-3 grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
       <select className="field text-xs col-span-2" value={pair} onChange={(e) => Pair(e.target.value)}>
-        <option value="">Select class and subject</option>
-        {choices.map((o: any) => (
-          <option key={o.id} value={`${o.classId}|${o.subjectId}`}>
-            {o.schoolClass.name} · {o.subject.name} · {o.board}
+        <option value="">
+          {dedupedChoices.length ? 'Select class and subject' : 'Add a class/subject to this teacher first'}
+        </option>
+        {dedupedChoices.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.label} ({o.boards.join(', ')})
           </option>
         ))}
       </select>
@@ -633,41 +714,73 @@ function PriceEditor({
         <option value="WEEKLY">Weekly</option>
         <option value="MONTHLY">Monthly</option>
       </select>
-      <select className="field text-xs" value={mode} onChange={(e) => M(e.target.value)}>
-        <option value="BOTH">Both modes</option>
-        <option value="ONLINE">Online</option>
-        <option value="OFFLINE">Offline</option>
+      <select
+        className="field text-xs"
+        value={mode}
+        onChange={(e) => M(e.target.value)}
+        disabled={teacherMode !== 'BOTH'}
+      >
+        {teacherMode === 'BOTH' ? (
+          <>
+            <option value="BOTH">Both modes</option>
+            <option value="ONLINE">Online</option>
+            <option value="OFFLINE">Offline</option>
+          </>
+        ) : (
+          <option value={teacherMode}>{teacherMode === 'ONLINE' ? 'Online only' : 'Offline only'}</option>
+        )}
       </select>
       <input
         className="field text-xs"
         type="number"
         min="1"
+        max="1000000"
         placeholder="Fee ₹"
         value={amount}
         onChange={(e) => A(e.target.value)}
       />
-      <button type="button" disabled={savingFee} onClick={save} className="btn btn-light py-2 text-xs">
+      <button
+        type="button"
+        disabled={savingFee || !dedupedChoices.length}
+        onClick={save}
+        className="btn btn-light py-2 text-xs"
+      >
         {savingFee ? 'Saving…' : 'Save fee'}
       </button>
-      {note && <p className="text-xs text-emerald-700 col-span-2">{note}</p>}
+      {note && (
+        <p className={`text-xs font-semibold col-span-2 ${noteErr ? 'text-red-600' : 'text-emerald-700'}`}>{note}</p>
+      )}
       {(prices || [])
         .filter((p: any) => p.active)
         .map((p: any) => (
-          <div key={p.id} className="col-span-2 flex justify-between text-xs border-t border-slate-200 pt-2">
+          <div key={p.id} className="col-span-2 flex justify-between items-center gap-2 text-xs border-t border-slate-200 pt-2">
             <span>
-              ₹{p.amount} · {p.period} · {p.mode} · {p.schoolClass.name}/{p.subject.name}
+              ₹{p.amount.toLocaleString('en-IN')} · {p.period} · {p.mode} · {p.schoolClass.name}/{p.subject.name}
             </span>
-            <button
-              type="button"
-              className="text-red-600 font-semibold"
-              onClick={async () => {
-                const r = await fetch(`/api/admin/pricing?id=${p.id}`, { method: 'DELETE' });
-                N(r.ok ? 'Fee deactivated.' : 'Could not deactivate fee.');
-                if (r.ok) onSaved();
-              }}
-            >
-              Deactivate
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                className="text-blue font-semibold hover:underline"
+                onClick={() => {
+                  Pair(`${p.classId}|${p.subjectId}`);
+                  P(p.period);
+                  M(teacherMode !== 'BOTH' ? teacherMode : p.mode);
+                  A(String(p.amount));
+                  setNoteErr(false);
+                  N('Editing selected fee. Update amount and click Save fee.');
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                disabled={deactivatingId === p.id}
+                className="text-red-600 font-semibold hover:underline disabled:opacity-50"
+                onClick={() => deactivateFee(p.id)}
+              >
+                {deactivatingId === p.id ? 'Removing…' : 'Deactivate'}
+              </button>
+            </div>
           </div>
         ))}
     </div>
@@ -882,7 +995,7 @@ function UserManager() {
       >
         <input
           className="field"
-          placeholder="Search parent, mobile, email, student, or class"
+          placeholder="Search parent, mobile, email, student, class, or subject"
           value={q}
           onChange={(e) => Q(e.target.value)}
         />
@@ -913,15 +1026,25 @@ function UserManager() {
               </p>
               {Array.isArray(u.students) && u.students.length > 0 && (
                 <div className="mt-2.5 flex flex-wrap gap-2">
-                  {u.students.map((st: any) => (
-                    <div
-                      key={st.id}
-                      className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
-                    >
-                      <b className="text-navy">{st.name}</b> · <span className="font-semibold text-blue">{st.schoolClass?.name}</span> ·{' '}
-                      {st.board} · {st.preferredMode} · {st.locality}, {st.city}
-                    </div>
-                  ))}
+                  {u.students.map((st: any) => {
+                    const subNames = [
+                      ...(st.subjects || []).map((sb: any) => sb.subject?.name).filter(Boolean),
+                      st.subjectNote,
+                    ].filter(Boolean);
+                    return (
+                      <div
+                        key={st.id}
+                        className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
+                      >
+                        <b className="text-navy">{st.name}</b> · <span className="font-semibold text-blue">{st.schoolClass?.name}</span> ·{' '}
+                        {st.board} · {st.preferredMode} ·{' '}
+                        <span className="font-semibold text-emerald-700">
+                          {subNames.length ? subNames.join(', ') : 'Subject not specified'}
+                        </span>{' '}
+                        · {st.locality}, {st.city}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -941,17 +1064,22 @@ function UserManager() {
 function AdminBookings() {
   const [items, S] = useState<any[]>([]);
   const [statusFilter, SF] = useState('');
+  const [q, Q] = useState('');
   const [loading, setLoading] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [message, M] = useState('');
+  const [msgErr, setMsgErr] = useState(false);
   const allStatuses = ['PENDING', 'UNDER_REVIEW', 'CONTACTED', 'CONFIRMED', 'REJECTED', 'COMPLETED', 'CANCELLED'];
 
-  async function load(filter = statusFilter) {
+  async function load(filter = statusFilter, search = q) {
     setLoading(true);
     try {
-      const qs = filter ? `?status=${encodeURIComponent(filter)}` : '';
+      const p = new URLSearchParams();
+      if (filter) p.set('status', filter);
+      if (search.trim()) p.set('q', search.trim());
+      const qs = p.toString() ? `?${p.toString()}` : '';
       const x = await fetch('/api/admin/enquiries' + qs).then((r) => r.json());
       const list = x.items || [];
       S(list);
@@ -963,12 +1091,13 @@ function AdminBookings() {
   }
 
   useEffect(() => {
-    load('');
+    load('', '');
   }, []);
 
   async function saveBooking(id: string) {
     setSavingId(id);
     M('');
+    setMsgErr(false);
     try {
       const r = await fetch('/api/admin/enquiries', {
         method: 'PATCH',
@@ -977,9 +1106,17 @@ function AdminBookings() {
       });
       const d = await r.json();
       if (r.ok) {
-        M('Booking updated.');
-        await load(statusFilter);
+        M(d.unchanged ? 'No changes to save.' : 'Booking updated and parent notified.');
+        if (d.item) {
+          S((prev) => {
+            const next = prev.map((x) => (x.id === id ? d.item : x));
+            return statusFilter ? next.filter((x) => x.status === statusFilter) : next;
+          });
+        } else {
+          await load(statusFilter, q);
+        }
       } else {
+        setMsgErr(true);
         M(d.error || 'Could not update booking.');
       }
     } finally {
@@ -992,15 +1129,32 @@ function AdminBookings() {
       <div className="flex justify-between gap-3 flex-wrap items-center">
         <h2 className="text-xl font-extrabold text-navy">Booking and enquiry management</h2>
         <div className="flex gap-2 items-center flex-wrap">
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              load(statusFilter, q);
+            }}
+          >
+            <input
+              className="field !w-52 text-xs"
+              placeholder="Search parent, student, tutor"
+              value={q}
+              onChange={(e) => Q(e.target.value)}
+            />
+            <button type="submit" className="btn btn-light py-2 px-3 text-xs" disabled={loading}>
+              Search
+            </button>
+          </form>
           <select
             aria-label="Filter by status"
-            className="field !w-auto"
+            className="field !w-auto text-xs"
             disabled={loading}
             value={statusFilter}
             onChange={(e) => {
               const v = e.target.value;
               SF(v);
-              load(v);
+              load(v, q);
             }}
           >
             <option value="">All statuses</option>
@@ -1016,22 +1170,39 @@ function AdminBookings() {
         </div>
       </div>
 
-      {message && <div className="alert-success mt-3">{message}</div>}
+      {message && <div className={`${msgErr ? 'alert-error' : 'alert-success'} mt-3`}>{message}</div>}
       {loading && <p className="text-sm muted mt-4">Loading enquiries…</p>}
-      {!loading && items.length === 0 && <p className="text-sm muted mt-4">No enquiries match this status filter.</p>}
+      {!loading && items.length === 0 && <p className="text-sm muted mt-4">No enquiries match this filter.</p>}
 
       <div className="mt-3 divide-y divide-slate-100">
         {!loading &&
           items.map((x) => (
             <div className="py-4 grid md:grid-cols-[1fr_auto] gap-4 items-start" key={x.id}>
               <div>
-                <b className="text-slate-900">{x.parent.name}</b>
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-slate-900">{x.parent.name}</b>
+                  <span className="text-xs text-slate-500">· {x.parent.mobile}</span>
+                  {x.student.board && (
+                    <span className="pill !bg-slate-100 !text-slate-700 !text-[11px]">{x.student.board}</span>
+                  )}
+                  {x.payments?.length > 0 && (
+                    <span className="pill !bg-emerald-50 !text-emerald-700 border border-emerald-200 !text-[11px]">
+                      Paid ₹{x.payments[0].amount.toLocaleString('en-IN')} (Comm: ₹
+                      {x.payments[0].commissionAmount.toLocaleString('en-IN')})
+                    </span>
+                  )}
+                </div>
                 <p className="text-sm muted mt-0.5">
-                  {x.parent.mobile} · {x.student.name} ({x.schoolClass?.name || x.student.schoolClass.name}) ·{' '}
-                  {x.subject?.name || '—'} · {x.teacher.name}
+                  {x.student.name} ({x.schoolClass?.name || x.student.schoolClass.name}) · {x.subject?.name || '—'} ·{' '}
+                  {x.teacher.name}
                   {x.mode ? ` · ${x.mode}` : ''} ·{' '}
-                  {x.quotedAmount ? `₹${x.quotedAmount}/${x.pricePeriod?.toLowerCase()}` : 'Fee pending'}
+                  {x.quotedAmount != null ? `₹${x.quotedAmount.toLocaleString('en-IN')}/${x.pricePeriod?.toLowerCase()}` : 'Fee pending'}
                 </p>
+                {(x.student.locality || x.student.city) && (
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Location: {[x.student.locality, x.student.city].filter(Boolean).join(', ')}
+                  </p>
+                )}
                 <p className="text-xs muted mt-1">{x.message || 'No message'}</p>
                 <input
                   className="field text-xs mt-2.5"

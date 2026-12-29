@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import StudentTuitionBoard from '@frontend/components/StudentTuitionBoard';
 import TeacherDirectoryBoard from '@frontend/components/TeacherDirectoryBoard';
+import SiteFooter from '@frontend/components/SiteFooter';
+import { siteConfig } from '@shared/site-config';
 
 type ClassItem = { id: string; name: string };
 type SubjectItem = { id: string; name: string };
@@ -225,11 +227,9 @@ export default function Home() {
             <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-navy via-blue to-indigo-600 text-white grid place-items-center shadow-md shadow-blue/25">
               <GraduationCap size={22} />
             </span>
-            <span className="font-extrabold text-xl tracking-tight text-navy">
-              Shiksha<span className="bg-gradient-to-r from-blue to-violet-600 bg-clip-text text-transparent">Setu</span>
-            </span>
+            <span className="font-extrabold text-xl tracking-tight text-navy">{siteConfig.siteName}</span>
           </Link>
-          <nav className="hidden md:flex items-center gap-2 text-sm font-semibold text-slate-600">
+          <nav className="hidden lg:flex items-center gap-1.5 text-sm font-semibold text-slate-600">
             <a href="#teachers" className="px-3 py-1.5 rounded-lg hover:bg-blue-50 hover:text-blue transition-colors">
               For Tutors
             </a>
@@ -239,16 +239,22 @@ export default function Home() {
             <a href="#locations" className="px-3 py-1.5 rounded-lg hover:bg-amber-50 hover:text-amber-700 transition-colors">
               Locations
             </a>
-            <a href="#classes" className="px-3 py-1.5 rounded-lg hover:bg-violet-50 hover:text-violet-700 transition-colors">
-              Classes
-            </a>
+            <Link href="/about" className="px-3 py-1.5 rounded-lg hover:bg-slate-100 hover:text-navy transition-colors">
+              About
+            </Link>
+            <Link href="/contact" className="px-3 py-1.5 rounded-lg hover:bg-slate-100 hover:text-navy transition-colors">
+              Contact
+            </Link>
           </nav>
-          <div className="hidden md:flex items-center gap-2.5">
-            <Link className="btn btn-light" href="/login">
+          <div className="hidden md:flex items-center gap-2">
+            <Link className="btn btn-light text-xs py-2 px-3" href="/register/teacher">
+              Become a Tutor
+            </Link>
+            <Link className="btn btn-light text-xs py-2 px-3.5" href="/login">
               Log in
             </Link>
-            <Link className="btn bg-gradient-to-r from-blue to-indigo-600 text-white shadow-md shadow-blue/25 hover:brightness-110" href="/register">
-              Get started <ArrowRight size={16} />
+            <Link className="btn bg-gradient-to-r from-blue to-indigo-600 text-white shadow-md shadow-blue/25 hover:brightness-110 text-xs py-2 px-3.5" href="/register">
+              Get started <ArrowRight size={15} />
             </Link>
           </div>
           <button
@@ -274,12 +280,21 @@ export default function Home() {
             <a href="#classes" onClick={() => setMobile(false)} className="py-1.5">
               Classes
             </a>
+            <Link href="/about" onClick={() => setMobile(false)} className="py-1.5">
+              About
+            </Link>
+            <Link href="/contact" onClick={() => setMobile(false)} className="py-1.5">
+              Contact
+            </Link>
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
               <Link href="/login" className="btn btn-light">
                 Log in
               </Link>
               <Link href="/register" className="btn btn-primary">
                 Create account
+              </Link>
+              <Link href="/register/teacher" className="btn btn-light col-span-2">
+                Become a Tutor
               </Link>
             </div>
           </div>
@@ -877,26 +892,7 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="bg-[#0b192d] text-white/75 py-9">
-        <div className="container flex flex-col md:flex-row justify-between items-start md:items-center gap-5">
-          <div>
-            <div className="text-white font-extrabold text-xl">ShikshaSetu</div>
-            <p className="text-sm mt-1.5 text-white/60">Connecting learners with the right tutors.</p>
-          </div>
-          <div className="flex gap-6 text-sm font-medium">
-            <Link href="/login" className="hover:text-white transition-colors">
-              Parent login
-            </Link>
-            <Link href="/register" className="hover:text-white transition-colors">
-              Register
-            </Link>
-            <a href="#locations" className="hover:text-white transition-colors">
-              Locations
-            </a>
-          </div>
-          <p className="text-xs text-white/50">© {new Date().getFullYear()} ShikshaSetu. All rights reserved.</p>
-        </div>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

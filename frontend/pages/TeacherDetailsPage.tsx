@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Clock, GraduationCap, Heart, MapPin, ShieldCheck, Star } from 'lucide-react';
+import { getTeacherAvatar } from '@shared/site-config';
 
 export default function TeacherDetails() {
   const { id } = useParams<{ id: string }>();
@@ -10,6 +11,7 @@ export default function TeacherDetails() {
   const [teacher, T] = useState<any>(null);
   const [notFound, setNotFound] = useState(false);
   const [students, S] = useState<any[]>([]);
+  const [enquiries, setEnquiries] = useState<any[]>([]);
   const [studentId, SI] = useState('');
   const [subjectId, Subject] = useState('');
   const [priceId, Price] = useState('');
@@ -35,6 +37,7 @@ export default function TeacherDetails() {
           L(true);
           const d = await r.json();
           S(d.students || []);
+          setEnquiries(d.enquiries || []);
           if (d.students?.[0]) SI(d.students[0].id);
           fetch('/api/favourites')
             .then((res) => (res.ok ? res.json() : null))
@@ -66,6 +69,20 @@ export default function TeacherDetails() {
         (selectedStudent.preferredMode === 'BOTH' || p.mode === 'BOTH' || p.mode === selectedStudent.preferredMode)
     );
   }, [teacher, offerings, subjectId, selectedStudent]);
+
+  const activeExistingEnquiry = useMemo(() => {
+    if (!teacher || !studentId || !subjectId) return null;
+    const activeStatuses = new Set(['PENDING', 'UNDER_REVIEW', 'CONTACTED', 'CONFIRMED']);
+    return (
+      enquiries.find(
+        (e: any) =>
+          e.teacher?.id === teacher.id &&
+          e.studentId === studentId &&
+          e.subjectId === subjectId &&
+          activeStatuses.has(e.status)
+      ) || null
+    );
+  }, [enquiries, teacher, studentId, subjectId]);
 
   useEffect(() => {
     if (!offerings.some((o: any) => o.subjectId === subjectId)) Subject(offerings[0]?.subjectId || '');
@@ -185,7 +202,7 @@ export default function TeacherDetails() {
           <section className="card p-6 sm:p-8">
             <div className="flex flex-wrap gap-5 items-center">
               <img
-                src={teacher.photoUrl || '/teacher-placeholder.svg'}
+                src={getTeacherAvatar(teacher.id, teacher.photoUrl)}
                 alt={teacher.name}
                 className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover bg-blue-50 border border-slate-200"
               />
@@ -247,18 +264,51 @@ export default function TeacherDetails() {
             </p>
 
             <h2 className="font-extrabold text-lg text-navy mt-8">All listed fees</h2>
-            <div className="grid sm:grid-cols-2 gap-3 mt-3">
-              {teacher.prices.map((p: any) => (
-                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4" key={p.id}>
-                  <b className="text-lg text-navy tabular-nums">
-                    ₹{p.amount.toLocaleString('en-IN')} / {p.period.toLowerCase()}
-                  </b>
-                  <p className="text-xs muted mt-1">
-                    {p.schoolClass.name} · {p.subject.name} · {p.mode}
-                  </p>
-                </div>
-              ))}
-            </div>
+            {teacher.prices.length ? (
+              <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                {teacher.prices.map((p: any) => {
+                  const canSelect =
+                    selectedStudent &&
+                    selectedStudent.classId === p.classId &&
+                    offerings.some((o: any) => o.subjectId === p.subjectId) &&
+                    (selectedStudent.preferredMode === 'BOTH' ||
+                      p.mode === 'BOTH' ||
+                      p.mode === selectedStudent.preferredMode);
+                  const isSelected = priceId === p.id;
+                  return (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => {
+                        if (canSelect) {
+                          Subject(p.subjectId);
+                          Price(p.id);
+                        }
+                      }}
+                      className={`text-left rounded-xl p-4 border transition ${
+                        isSelected
+                          ? 'bg-blue-50/70 border-blue ring-1 ring-blue/30'
+                          : 'bg-slate-50 border-slate-200/80'
+                      } ${canSelect ? 'hover:border-blue cursor-pointer' : 'cursor-default'}`}
+                    >
+                      <b className="text-lg text-navy tabular-nums">
+                        ₹{p.amount.toLocaleString('en-IN')} / {p.period.toLowerCase()}
+                      </b>
+                      <p className="text-xs muted mt-1">
+                        {p.schoolClass.name} · {p.subject.name} · {p.mode}
+                      </p>
+                      {canSelect && (
+                        <span className="inline-block text-[11px] font-bold text-blue mt-1.5">
+                          {isSelected ? 'Selected for enquiry' : 'Click to select for enquiry'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-sm muted mt-2">No fees listed yet for this tutor.</p>
+            )}
 
             <h2 className="font-extrabold text-lg text-navy mt-8">Parent reviews</h2>
             {teacher.reviews.length ? (
@@ -323,19 +373,43 @@ export default function TeacherDetails() {
                             className="field mt-1.5"
                             value={priceId}
                             onChange={(e) => Price(e.target.value)}
+                            disabled={!prices.length}
                           >
-                            {prices.map((p: any) => (
-                              <option key={p.id} value={p.id}>
-                                ₹{p.amount.toLocaleString('en-IN')} / {p.period.toLowerCase()} · {p.mode}
-                              </option>
-                            ))}
+                            {prices.length ? (
+                              prices.map((p: any) => (
+                                <option key={p.id} value={p.id}>
+                                  ₹{p.amount.toLocaleString('en-IN')} / {p.period.toLowerCase()} · {p.mode}
+                                </option>
+                              ))
+                            ) : (
+                              <option value="">No matching fee option</option>
+                            )}
                           </select>
                         </label>
+                        {prices.length === 0 && (
+                          <div className="alert-info mt-3">
+                            No active fee matches {selectedStudent.name}&apos;s mode ({selectedStudent.preferredMode}) for this
+                            subject yet. Try another subject or update student mode in your Parent Dashboard.
+                          </div>
+                        )}
+                        {activeExistingEnquiry && (
+                          <div className="alert-info mt-3">
+                            You already have an active ({activeExistingEnquiry.status.replaceAll('_', ' ').toLowerCase()})
+                            enquiry for {selectedStudent.name} in this subject.{' '}
+                            <Link href="/parent" className="font-bold underline">
+                              View in dashboard
+                            </Link>
+                          </div>
+                        )}
                         <label className="block text-sm font-semibold text-slate-700 mt-4">
-                          Message (optional)
+                          <span className="flex justify-between">
+                            <span>Message (optional)</span>
+                            <span className="text-xs muted font-normal">{message.length}/1000</span>
+                          </span>
                           <textarea
                             className="field mt-1.5"
                             rows={3}
+                            maxLength={1000}
                             value={message}
                             onChange={(e) => M(e.target.value)}
                             placeholder="Share your preferred schedule or learning needs."
@@ -344,10 +418,10 @@ export default function TeacherDetails() {
                         <button
                           type="button"
                           className="btn btn-primary w-full mt-5"
-                          disabled={busy || !studentId || !subjectId || !priceId}
+                          disabled={busy || !studentId || !subjectId || !priceId || Boolean(activeExistingEnquiry)}
                           onClick={enquire}
                         >
-                          {busy ? 'Sending…' : 'Send enquiry'}
+                          {busy ? 'Sending…' : activeExistingEnquiry ? 'Enquiry already active' : 'Send enquiry'}
                         </button>
                       </>
                     ) : (

@@ -9,6 +9,13 @@ datasource db {
 enum Role {
   SUPER_ADMIN
   PARENT
+  TEACHER
+}
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  REFUNDED
 }
 enum UserStatus {
   ACTIVE
@@ -71,6 +78,8 @@ model User {
   favourites Favourite[]
   reviews Review[]
   emailVerificationTokens EmailVerificationToken[]
+  teacher Teacher?
+  payments Payment[]
   @@index([role, status, createdAt])
 }
 model Student {
@@ -82,15 +91,27 @@ model Student {
   locality String
   preferredMode TuitionMode @default(BOTH)
   board Board @default(CBSE)
+  subjectNote String?
   createdAt DateTime @default(now())
   parent User @relation(fields:[parentId], references:[id], onDelete:Cascade)
   schoolClass SchoolClass @relation(fields:[classId], references:[id])
+  subjects StudentSubject[]
   enquiries Enquiry[]
   applications TutorApplication[]
   @@index([parentId])
 }
+model StudentSubject {
+  id String @id @default(cuid())
+  studentId String
+  subjectId String
+  student Student @relation(fields:[studentId], references:[id], onDelete:Cascade)
+  subject Subject @relation(fields:[subjectId], references:[id], onDelete:Cascade)
+  @@unique([studentId, subjectId])
+  @@index([subjectId])
+}
 model Teacher {
   id String @id @default(cuid())
+  userId String? @unique
   name String
   photoUrl String?
   qualification String
@@ -104,12 +125,14 @@ model Teacher {
   available Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  user User? @relation(fields:[userId], references:[id], onDelete:SetNull)
   qualifications TeacherQualification[]
   offerings TeacherOffering[]
   prices TuitionPrice[]
   enquiries Enquiry[]
   favourites Favourite[]
   reviews Review[]
+  payments Payment[]
   @@index([active, available, city])
 }
 model TeacherQualification {
@@ -134,6 +157,7 @@ model Subject {
   id String @id @default(cuid())
   name String @unique
   active Boolean @default(true)
+  students StudentSubject[]
   offerings TeacherOffering[]
   prices TuitionPrice[]
   enquiries Enquiry[]
@@ -187,9 +211,33 @@ model Enquiry {
   teacher Teacher @relation(fields:[teacherId], references:[id])
   schoolClass SchoolClass? @relation(fields:[classId], references:[id])
   subject Subject? @relation(fields:[subjectId], references:[id])
+  payments Payment[]
   @@index([parentId, createdAt])
   @@index([teacherId, status])
   @@index([status, createdAt])
+}
+model Payment {
+  id String @id @default(cuid())
+  enquiryId String
+  parentId String
+  teacherId String
+  amount Int
+  commissionAmount Int
+  teacherPayout Int
+  currency String @default("INR")
+  provider String @default("RAZORPAY")
+  orderId String @unique
+  paymentId String?
+  signature String?
+  status PaymentStatus @default(CREATED)
+  paidAt DateTime?
+  createdAt DateTime @default(now())
+  enquiry Enquiry @relation(fields:[enquiryId], references:[id], onDelete:Cascade)
+  parent User @relation(fields:[parentId], references:[id])
+  teacher Teacher @relation(fields:[teacherId], references:[id])
+  @@index([enquiryId, status])
+  @@index([parentId, createdAt])
+  @@index([teacherId, status])
 }
 model Notification {
   id String @id @default(cuid())
