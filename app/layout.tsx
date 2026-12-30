@@ -2,6 +2,7 @@ import '@frontend/styles/globals.css';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import WhatsAppWidget from '@frontend/components/WhatsAppWidget';
+import ChatbotWidget from '@frontend/components/ChatbotWidget';
 import { siteConfig } from '@shared/site-config';
 
 export const metadata: Metadata = {
@@ -15,6 +16,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="min-h-screen bg-mist text-slate-900 antialiased">
         {children}
         <WhatsAppWidget />
+        <ChatbotWidget />
       </body>
     </html>
   );

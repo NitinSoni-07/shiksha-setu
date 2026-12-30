@@ -8,24 +8,24 @@ export default function WhatsAppWidget() {
   if (pathname?.startsWith('/admin')) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5">
+    <div className="fixed bottom-[72px] right-5 z-30 flex flex-col items-end gap-2">
       <a
         href={getCallUrl()}
         aria-label={`Call ${siteConfig.siteName}`}
-        className="w-11 h-11 rounded-full bg-navy text-white shadow-lg shadow-navy/30 grid place-items-center hover:scale-105 transition-transform border border-white/15"
+        className="w-10 h-10 rounded-full bg-navy text-white shadow-lg shadow-navy/30 grid place-items-center hover:scale-105 transition-transform border border-white/15"
         title={`Call ${siteConfig.supportPhone}`}
       >
-        <Phone size={18} />
+        <Phone size={16} />
       </a>
       <a
         href={getWhatsAppUrl()}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Chat on WhatsApp"
-        className="inline-flex items-center gap-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm px-4 py-3 shadow-xl shadow-emerald-600/30 hover:scale-105 transition-all"
+        className="w-10 h-10 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white grid place-items-center shadow-lg shadow-emerald-600/30 hover:scale-105 transition-all"
+        title="WhatsApp Support"
       >
         <MessageCircle size={18} />
-        <span className="hidden sm:inline">WhatsApp Help</span>
       </a>
     </div>
   );
